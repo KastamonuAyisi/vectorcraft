@@ -1,0 +1,85 @@
+name: VectorCraft compact pica broader native validation (test branch only)
+on:
+  push:
+    branches: ['test/compact-pica-broader-edcbd631ef52']
+    paths: ['.github/workflows/compact-pica-broader-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vectorcraft-native-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.101.0'
+  RUST_TEST_THREADS: '2'
+jobs:
+  native:
+    if: github.repository == 'KastamonuAyisi/vectorcraft' && github.ref == 'refs/heads/test/compact-pica-broader-edcbd631ef52' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source and one added test workflow
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 'edcbd631ef5241c1b9aacc6ee739a2226461f58f'
+          test "$(git diff --name-status HEAD^ HEAD)" = "$(printf 'A\t%s' '.github/workflows/compact-pica-broader-test.yml')"
+          test "$(git hash-object 'crates/doc/src/units.rs')" = 'e9cf6b67bead986ccd095f59985204f58a3a0768'
+          test "$(git hash-object 'crates/doc/src/tests.rs')" = 'e16722d6018d11135bb52f64ba00d84e7ba072e3'
+      - name: Install upstream Linux prerequisites (hosted only)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libgl1-mesa-dev
+      - name: Stable Rust version already verified on exact source
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal --component clippy --component rustfmt
+          rustc +1.101.0 -vV
+          cargo +1.101.0 --version
+          df -h .
+      - name: Install official gate's pinned nextest version
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-nextest@0.9.150
+          checksum: 'true'
+          fallback: none
+      - name: Full affected crate native unit and integration tests
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 nextest --version | grep -F 'cargo-nextest 0.9.150'
+          log="$RUNNER_TEMP/vectorcraft-doc-full.log"
+          cargo +1.101.0 nextest run --locked -p vectorcraft-doc --test-threads 2 --status-level pass 2>&1 | tee "$log"
+          grep -E 'PASS.*tests::positive_picas_and_points_accept_leading_sign' "$log"
+          grep -E 'PASS.*tests::negative_picas_and_points_sign_applies_to_whole_value' "$log"
+          grep -E 'PASS.*tests::pica_form_rejects_exponent_notation' "$log"
+          grep -E 'Summary.*[1-9][0-9]* tests run:.*[1-9][0-9]* passed' "$log"
+          git diff --exit-code -- Cargo.lock
+          df -h .
+      - name: Affected crate doctests
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 test --locked -p vectorcraft-doc --doc
+          git diff --exit-code -- Cargo.lock
+      - name: Affected crate all-targets Clippy
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 clippy --locked -p vectorcraft-doc --all-targets -- -D warnings
+          git diff --exit-code -- Cargo.lock
+      - name: Workspace layer validation (official xtask command)
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 run --locked -p xtask -- layers
+          git diff --exit-code -- Cargo.lock
+          printf '%s\n' 'Affected crate tests, doctests, all-targets Clippy and workspace layers passed. WASM remains a separate check.' >> "$GITHUB_STEP_SUMMARY"
