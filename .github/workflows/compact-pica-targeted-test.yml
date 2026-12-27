@@ -1,0 +1,65 @@
+name: VectorCraft compact pica targeted project test (test branch only)
+on:
+  push:
+    branches: ['test/compact-pica-targeted-edcbd631ef52']
+    paths: ['.github/workflows/compact-pica-targeted-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vectorcraft-targeted-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    if: github.repository == 'KastamonuAyisi/vectorcraft' && github.ref == 'refs/heads/test/compact-pica-targeted-edcbd631ef52' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source and isolated workflow commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 'edcbd631ef5241c1b9aacc6ee739a2226461f58f'
+          test "$(git diff --name-status HEAD^ HEAD)" = "$(printf 'A\t%s' '.github/workflows/compact-pica-targeted-test.yml')"
+          test "$(git hash-object 'crates/doc/src/units.rs')" = 'e9cf6b67bead986ccd095f59985204f58a3a0768'
+          test "$(git hash-object 'crates/doc/src/tests.rs')" = 'e16722d6018d11135bb52f64ba00d84e7ba072e3'
+          echo 'Source commit edcbd631ef5241c1b9aacc6ee739a2226461f58f; workflow-only commit verified.'
+      - name: Install upstream Linux build prerequisites (hosted runner only)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libgl1-mesa-dev
+      - name: Use repository Rust toolchain with rustfmt
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustc +stable -vV
+          cargo +stable --version
+          df -h .
+      - name: Targeted package format check
+        run: |
+          set -euo pipefail
+          cargo +stable fmt -p vectorcraft-doc -- --check
+      - name: Locked targeted native project regression
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/vectorcraft-targeted-tests.log"
+          cargo +stable test --locked -p vectorcraft-doc --lib 'pica' -- --test-threads=1 2>&1 | tee "$log"
+          grep -F 'test tests::positive_picas_and_points_accept_leading_sign ... ok' "$log"
+          grep -F 'test tests::negative_picas_and_points_sign_applies_to_whole_value ... ok' "$log"
+          grep -F 'test tests::pica_form_rejects_exponent_notation ... ok' "$log"
+          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$log"
+          git diff --exit-code -- Cargo.lock
+          printf '%s\n' 'Targeted native crate tests + package fmt passed; not full workspace CI, GUI, wasm or release.' >> "$GITHUB_STEP_SUMMARY"
